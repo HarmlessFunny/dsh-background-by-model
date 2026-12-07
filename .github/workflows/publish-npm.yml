@@ -29,12 +29,12 @@
 #     opposite of the point of putting this in CI.
 #   * `lib/` must stay out of git. The "lib/ must not be tracked" step below is
 #     what turns that from a habit into a check.
-#   * A pre-release version goes to the `next` dist-tag, never to `latest`. npm
-#     publishes to `latest` by default whatever the version string looks like,
-#     so `0.8.0-test.1` published without `--tag` would be the version plain
-#     `npm install <pkg>` resolves to. The dist-tag is derived from the version
-#     below, and the registry is checked afterwards to confirm `latest` did not
-#     move.
+#   * A pre-release version never goes to `latest`. npm publishes to `latest` by
+#     default whatever the version string looks like, so `0.8.0-test.1` published
+#     without `--tag` would be the version plain `npm install <pkg>` resolves to.
+#     The dist-tag is derived from the version below: `-alpha*` goes to `alpha`,
+#     every other pre-release to `next`, and only a plain version to `latest` —
+#     and the registry is checked afterwards to confirm `latest` did not move.
 #
 # Read RELEASING.md before changing anything here. The job is written to be safe
 # to re-run: if the version is already on the registry it reconciles and stops,
@@ -138,10 +138,26 @@ jobs:
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
           # npm publishes to `latest` by default even when the version string is
           # a pre-release, so a test build would silently become what
-          # `npm install` resolves to. Any pre-release goes to `next` instead.
+          # `npm install` resolves to. A pre-release therefore never reaches
+          # `latest`; WHICH pre-release channel it goes to is chosen by the
+          # version's own suffix:
+          #
+          #   -alpha*  → `alpha`  — the author's own «try this before it is real»
+          #                         channel, opted into by name.
+          #   -anything → `next`  — every other pre-release (`-test.1`, `-rc.1`,
+          #                         `-beta.2`), which is where these have always
+          #                         gone; `next` keeps meaning "some pre-release",
+          #                         so an existing `npm install pkg@next` reader
+          #                         still gets something.
+          #   plain     → `latest` — a real release, and the only branch that
+          #                         moves what `npm install` resolves to.
+          #
+          # `alpha` is matched before the generic pre-release arm on purpose: it
+          # is the narrower rule, and bash `case` takes the first match.
           case "${version}" in
-            *-*) distTag="next" ;;
-            *)   distTag="latest" ;;
+            *-alpha*) distTag="alpha" ;;
+            *-*)      distTag="next" ;;
+            *)        distTag="latest" ;;
           esac
           echo "dist-tag: ${distTag}"
           echo "distTag=${distTag}" >> "${GITHUB_OUTPUT}"

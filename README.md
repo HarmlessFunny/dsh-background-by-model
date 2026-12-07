@@ -312,11 +312,11 @@ The effect is **Instant**, or the duration is `0` — an effect and a duration a
 
 > Only the two most recent releases are listed here; older ones live in [CHANGELOG.md](./CHANGELOG.md).
 
-### v0.12.8
+### v0.12.7-alpha.1
 
 - **Fix: "use the recommended profile" always failed with "could not fetch this wallpaper"** — the image host was fine; the RPC channel was not. DSH 0.2.3 moved admission before the handler and removed `connection.requestRejection`, the route still called it, so every request threw inside the handler and the WebServer answered an empty `400` — which the panel can only render as that one sentence. All seven pictures answer `200` on all three edges.
 - **Admission has one implementation, and a refusal writes its own status and body** — `src/admission.ts` recognises both harness generations; when it recognises neither, or the fence throws, it refuses — "no answer" is not "come in". `check:admission` pins every shape.
-- **Fix: with the AI switch off, the tools were still in the model's table** — the second hole from the same upgrade as the RPC admission fix below, and the worse one: an authorisation not being enforced. 0.2.3 removed the `when` option and `register` silently ignores a second argument, so the page said off while the reality was on.
+- **Fix: with the AI switch off, the tools were still in the model's table** — the second hole from the same DSH upgrade, and the worse one: an authorisation stopped being enforced. 0.2.3 removed the `when` option and `register` silently ignores a second argument, so the page said off while the reality was on.
 - **The switch is now the registration itself** — `register` runs only while it is on and its disposer runs when it goes off; `writeConfig`, the only path to disk, re-evaluates it after every save. Every failure leaves the tools absent.
 
 ## Star History
