@@ -30,6 +30,15 @@ import {
 import type { BgImage, BgRule, ThemeConfig } from './schema'
 
 /**
+ * One tool, as `defineTool` answers it — the definition the registry registers.
+ *
+ * Named rather than `ReturnType<typeof defineTool>` so the tuple this module returns
+ * and the array ./tool-gate registers are the same type, and so a change to the
+ * tools' shape has one place to show up.
+ */
+export type ThemeTool = ReturnType<typeof defineTool>
+
+/**
  * What the tools ask of the node half.
  *
  * A narrow surface on purpose: the tools must not know how the config is read,
@@ -190,14 +199,16 @@ function percent(value: number | undefined, max: number): number | undefined {
 }
 
 /**
- * Register both tools.
+ * Build both tools. WHO sees them is not decided here — see ./tool-gate.
  *
- * `when` is the switch: while `agentAccess` is off, the tools are excluded from
- * BOTH the schema the model sees and the dispatch table, so a closed switch costs
- * no context and cannot produce a call. Re-read on every step, never cached.
+ * This used to register them itself with `{ when: () => host.permitted() }`, and that
+ * second argument is what DSH 0.2.3 removed. The gate now lives in ./tool-gate, which
+ * registers and unregisters these definitions as the switch moves; what stays here is
+ * the part that never depended on which harness is running: the schemas, the
+ * operations, and the fact that both are one `defineTool` each.
  */
-export function registerThemeTools(ctx: any, host: ThemeToolsHost): void {
-  ctx.tools.register(defineTool({
+export function themeTools(host: ThemeToolsHost): ThemeTool[] {
+  const themeTool = defineTool({
     name: 'background_theme',
     description:
       'Read the user\'s wallpaper configuration: an ordered list of model rules, each with a match string, '
@@ -223,13 +234,9 @@ export function registerThemeTools(ctx: any, host: ThemeToolsHost): void {
       const config = await host.read()
       return inspect(config, activeRuleId ?? null, ruleId)
     },
-  }), {
-    // The switch. Read on every step, so turning it off removes the tool from the
-    // very next request instead of one round later.
-    when: () => host.permitted(),
-  })
+  }) as ThemeTool
 
-  ctx.tools.register(defineTool({
+  const editTool = defineTool({
     name: 'background_edit',
     description:
       'Change the user\'s wallpaper configuration. One action per call. Rules are matched against the model '
@@ -469,9 +476,9 @@ export function registerThemeTools(ctx: any, host: ThemeToolsHost): void {
       })
       return result
     },
-  }), {
-    when: () => host.permitted(),
-  })
+  }) as ThemeTool
+
+  return [themeTool, editTool]
 }
 
 function clamp01(value: unknown): number {

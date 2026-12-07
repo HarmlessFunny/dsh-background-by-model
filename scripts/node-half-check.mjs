@@ -132,7 +132,24 @@ const check = (label, ok, detail = '') => {
 // `webServer` and throws before the entry activates.
 let handler = null
 let registeredPath = null
+let registeredRoute = null
 const requested = []
+/**
+ * The connection service as 0.2.3+ provides it — and NOT with the 0.2.2 method.
+ *
+ * This is the shape that broke the release: the route used to call
+ * `connection.requestRejection`, 0.2.3 removed it, and every RPC answered a bare
+ * `400` from the WebServer's own catch. The stub therefore offers only `admit`, and
+ * the route is driven with the owner Peer the WebServer passes as its third
+ * argument, so a regression to the old call fails here instead of in a browser.
+ */
+const connectionStub = {
+  admit: () => ({ peer: { principal: { kind: 'owner' } } }),
+}
+/** The Peer the WebServer hands a `required` route: the deployment's owner. */
+const OWNER = { principal: { kind: 'owner' } }
+/** A shared-session viewer: authenticated, and still not allowed to edit a profile. */
+const VIEWER = { principal: { kind: 'share-viewer' } }
 // The agent tools, as this composition would register them: name plus the `when`
 // condition that is the access switch. Collected rather than executed, because
 // what has to be true here is WHICH tools exist and what gates them.
@@ -156,8 +173,12 @@ const root = {
       config: undefined,
     }
     if (deps.includes('tools')) scope.tools = toolService
-    if (deps.includes('webServer')) scope.webServer = { register: (spec) => { registeredPath = spec.path; handler = spec.handler; return () => {} } }
-    if (deps.includes('connection')) scope.connection = { requestRejection: () => undefined }
+    if (deps.includes('webServer')) scope.webServer = { register: (spec) => { registeredPath = spec.path; registeredRoute = spec; handler = spec.handler; return () => {} } }
+    // The connection service is the ADMITTING shape (0.2.3+), which is the one the
+    // route has to survive: it has NO `requestRejection`, and the Peer arrives as the
+    // handler's THIRD argument. The older fence is checked separately in
+    // `scripts/admission-check.ts`, where both generations can be built by hand.
+    if (deps.includes('connection')) scope.connection = connectionStub
     cb(scope)
   },
   // A reserved cordis field: reading it is the bug `ctx.config` caused once.
@@ -170,19 +191,70 @@ check('and asks for the services it reads',
   requested.includes('connection') && requested.includes('webServer'), JSON.stringify(requested))
 if (typeof handler !== 'function') process.exit(1)
 
-/** One call through the real handler, envelope and URL included. */
-async function call(method, payload = {}) {
+// ── the fence on the route ────────────────────────────────────────────────
+// The 0.12.6 regression was a route whose first line called an API this harness no
+// longer has: the WebServer caught the throw and answered an empty `400`, which the
+// panel renders as "the image host did not answer". So the two things asserted here
+// are exactly those: the route leaves admission to the host (no `auth: 'anonymous'`,
+// which would let the fence be skipped) and it answers a refusal ITSELF, with a body,
+// instead of throwing.
+console.log('\n--- the RPC route is fenced, and survives a harness without requestRejection ---')
+check('the route does not opt out of admission', registeredRoute?.auth !== 'anonymous',
+  JSON.stringify(registeredRoute?.auth))
+check('and declares no auth override at all, so `required` applies', registeredRoute?.auth === undefined,
+  JSON.stringify(registeredRoute?.auth))
+const fenced = await drive({
+  method: 'POST',
+  url: '/dsh-background-by-model/dshBackgroundByModel/read',
+  async *[Symbol.asyncIterator]() { yield Buffer.from('{}') },
+}, VIEWER)
+check('a non-owner Peer is refused, not served', fenced.status === 403, String(fenced.status))
+check('and the refusal says so instead of leaving the body empty', fenced.body === 'forbidden', fenced.body)
+
+/**
+ * One call through the real handler, envelope and URL included.
+ *
+ * A handler that THROWS is recorded as the WebServer would answer it — a bare `400`
+ * with no body — rather than being allowed to abort this file. That is the whole
+ * point of `drive`: an exception escaping the route is the 0.12.6 bug, and a suite
+ * that dies on it prints a stack trace where a `FAIL` line belongs.
+ */
+async function drive(req, peer) {
+  let status
+  let body = ''
+  try {
+    await handler(req, {
+      writeHead(code) { status = code },
+      end(b) { if (b !== undefined && b !== null) body += b.toString() },
+    }, peer)
+  } catch (e) {
+    status = 400
+    body = ''
+    console.log(`     (the handler threw — the WebServer answers this as 400: ${e?.message})`)
+  }
+  return { status, body }
+}
+
+async function call(method, payload = {}, peer = OWNER) {
   const full = `dshBackgroundByModel/${method}`
-  const req = {
+  const { status, body } = await drive({
     method: 'POST',
     url: `/dsh-background-by-model/${full}`,
     async *[Symbol.asyncIterator]() {
       yield Buffer.from(JSON.stringify({ type: 'client-request', rpcId: 'check', method: full, payload }))
     },
+  }, peer)
+  if (body === '') {
+    // The channel itself is not answering, so nothing below can be measured. Said
+    // once, as a FAIL with the status, and then out — a stack trace from an
+    // unhandled rejection would bury the sentence that names the cause.
+    failures++
+    console.log(`FAIL the RPC channel does not answer ("${method}" → status ${String(status)}, empty body)`)
+    console.log('     this is the shape a route whose admission call throws produces: the')
+    console.log('     WebServer catches it and answers a bare 400. Check src/admission.ts.')
+    process.exit(1)
   }
-  let out = ''
-  await handler(req, { writeHead() {}, end(b) { if (b !== undefined && b !== null) out += b.toString() } })
-  return JSON.parse(out).result
+  return JSON.parse(body).result
 }
 const dataUrl = async (slot) => (await call('readImage', { slot })).value?.dataUrl ?? null
 const bytes = (u) => Buffer.from(u.slice(u.indexOf(',') + 1), 'base64').length
@@ -1319,25 +1391,37 @@ check('readRev answers just the revision',
 
 // ── the tools themselves: present, gated, and bounded ─────────────────────
 // Registered at `apply()` time, so what this asserts is the REGISTRATION: the two
-// names, and the `when` condition that decides whether the model ever sees them.
-// A tool whose `when` is missing would be visible forever — the "switched off but
-// still in the context" failure the switch exists to prevent.
-console.log('\n--- the agent tools are registered, and gated by the switch ---')
-check('two tools, and no third', registeredTools.size === 2, [...registeredTools.keys()].join(', '))
+// names, and the switch that decides whether the model ever sees them at all.
+//
+// The switch used to be `register(tool, { when })`. DSH 0.2.3 removed that option and
+// `register` now ignores a second argument, so the tools stayed visible with the
+// switch OFF — nothing threw, and the only symptom was an authorisation that quietly
+// did nothing. The gate is now registration itself (./src/tool-gate), which is why
+// these assertions are about which NAMES the registry holds rather than about a
+// predicate: a name that is registered is a name the model can call, with no third
+// place for the two to disagree.
+console.log('\n--- the agent tools exist only while the switch is on ---')
+check('with access off neither tool is registered', registeredTools.size === 0,
+  [...registeredTools.keys()].join(', '))
+await call('writeConfig', { config: { ...(await readConfig()), agentAccess: true } })
+check('turning it on registers both', registeredTools.size === 2,
+  [...registeredTools.keys()].join(', '))
 const themeTool = registeredTools.get('background_theme')
 const editTool = registeredTools.get('background_edit')
 check('the read side is background_theme', themeTool !== undefined)
 check('the write side is background_edit', editTool !== undefined)
-// The gate is what keeps a closed switch from costing context.
-check('both carry a `when` condition', typeof themeTool?.options?.when === 'function'
-  && typeof editTool?.options?.when === 'function')
-// `when` reads the STORE, so it must answer per the config on disk, not a constant.
-const gateEditTool = editTool.options.when
-check('with access off the gate is closed', (await gateEditTool({})) === false)
-await call('writeConfig', { config: { ...(await readConfig()), agentAccess: true } })
-check('with access on the gate opens', (await gateEditTool({})) === true)
+// No second argument may come back: on 0.2.3 it is silently ignored, which is how the
+// switch stopped working in the first place.
+check('and they are registered with no `when` option', themeTool?.options === undefined
+  && editTool?.options === undefined,
+  JSON.stringify([themeTool?.options, editTool?.options]))
 await call('writeConfig', { config: { ...(await readConfig()), agentAccess: false } })
-check('and revoking closes it again on the very next ask', (await gateEditTool({})) === false)
+check('and turning it off unregisters them again', registeredTools.size === 0,
+  [...registeredTools.keys()].join(', '))
+
+// The definitions are what the rest of this section inspects, so put them back — the
+// switch's own state is asserted above and is not what the next checks are about.
+await call('writeConfig', { config: { ...(await readConfig()), agentAccess: true } })
 // The write tool's parameter space is what the model reads: it must not carry an
 // action this build cannot perform, or the model will ask for one.
 const actions = editTool.definition.parameters.properties.action.enum

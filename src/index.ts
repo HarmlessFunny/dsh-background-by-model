@@ -40,7 +40,17 @@ import { PROFILE_HOSTS, PROFILE_SLOTS, profileImagePath, recommendedConfig } fro
 // The agent-facing tools. Registered on the Host because the store is the Host's:
 // a tool that edited the files directly would fight the settings panel's own copy
 // (see the revision check in `writeConfig`).
-import { registerThemeTools } from './tools'
+import { themeTools } from './tools'
+import type { ThemeToolsHost } from './tools'
+// The switch that decides WHICH Agents see those tools. `when` was the old way and
+// 0.2.3 removed it; see ./tool-gate for what that cost and what replaced it.
+import { installToolGate } from './tool-gate'
+// Who may call the RPC channel — one decision covering both the pre-0.2.3 fence
+// (`connection.requestRejection`) and the post-0.2.3 one (admission before the
+// handler, Peer handed in). See ./admission for why it is a module of its own: a
+// wrong answer here is invisible, and it shipped once.
+import { admissionStatus, refusalBody } from './admission'
+import type { PeerLike } from './admission'
 
 export const name = 'dsh-background-by-model'
 export const inject = ['connection', 'webServer']
@@ -565,6 +575,18 @@ export type WriteConfigOutcome =
  * This is the ONLY place the revision is bumped, so a written file always has one
  * more than the file it replaced, whoever wrote it.
  */
+/**
+ * Re-evaluate the agent-tools switch after a config write, or `null` before the tools
+ * are installed (a profile with no `tools` service never installs them).
+ *
+ * HERE rather than in the settings half because THIS is the one place a config is
+ * persisted: the panel, the agent tools, the importer and the recommended profile all
+ * end up in `writeConfig`, so a hook here cannot miss a way for `agentAccess` to
+ * change. The alternative — each caller remembering to re-check — is how a switch
+ * silently stops being honoured.
+ */
+let recheckToolGate: (() => Promise<void>) | null = null
+
 async function writeConfig(config: unknown, expectedRev?: number, floorRev?: number): Promise<WriteConfigOutcome> {
   try {
     // Read-and-compare BEFORE writing: the disk copy is the one revision everyone
@@ -585,6 +607,10 @@ async function writeConfig(config: unknown, expectedRev?: number, floorRev?: num
     const normalized = normalizeConfig({ ...(config as object), rev: nextRev(base) })
     warnUnknownConfigKeys(config, normalized)
     await writeConfigFile(serializeConfig(normalized))
+    // The switch may be what changed. Awaited so the answer is settled by the time the
+    // write is reported — a caller that flips `agentAccess` on and immediately asks the
+    // model to do something must not race the registration.
+    await recheckToolGate?.()
     return { ok: true, rev: normalized.rev }
   } catch (e) {
     console.error(`dsh-background-by-model: failed to write "${CONFIG_FILE}"`, e)
@@ -1317,9 +1343,13 @@ export function apply(ctx: any): void {
   // store on EVERY step — never cached — because a cached `true` would keep the
   // tools in the model's table for one more round after the user switched them
   // off, which is the one behaviour the switch must not have.
+  //
+  // The switch itself is ./tool-gate's: `when` is gone from `ctx.tools.register`, so
+  // the gate IS the registration — the tools exist in the registry only while the
+  // switch is on, and `writeConfig` re-evaluates it after every save.
   ctx.inject(['tools'], (toolCtx: any) => {
     toolCtx.effect(() => {
-      registerThemeTools(toolCtx, {
+      const host: ThemeToolsHost = {
         read: () => readConfig(),
         async write(config, baseRev) {
           const outcome = await writeConfig(config, baseRev)
@@ -1366,8 +1396,14 @@ export function apply(ctx: any): void {
         // revision like any other write, so a panel holding an older copy is told
         // rather than allowed to write its replaced rules back over the profile.
         adoptRecommended: () => adoptRecommendedProfile(),
-      })
-      return () => undefined
+      }
+      recheckToolGate = installToolGate(
+        toolCtx,
+        themeTools(host),
+        () => host.permitted(),
+        (reason: string) => console.warn(`dsh-background-by-model: the agent tools are not registered — ${reason}`),
+      )
+      return () => { recheckToolGate = null }
     }, 'dsh-background-by-model: agent tools')
   })
 
@@ -1376,21 +1412,27 @@ export function apply(ctx: any): void {
   // registers through it (`register()` does `owner.webServer.register(...)`), while
   // that service declares no `webServer` dependency — so the call throws
   // "cannot get property webServer without inject" and the entry never activates.
-  // Registering here keeps the same Host/Origin fence: `requestRejection` is the
-  // connection service's own admission check, asked explicitly per request.
   //
   // Wrapped in `ctx.inject` so this does not run before `webServer` exists; that is
   // the shape the connection plugin itself uses to mount `/api`.
+  //
+  // THE FENCE IS NOT WRITTEN HERE ANY MORE. It used to be one call —
+  // `connection.requestRejection(req)` — which 0.2.3 removed in favour of admission
+  // happening before the handler runs, so the route declared nothing and the call
+  // threw on every request; the WebServer answered each throw with a bare `400` and
+  // the panel reported it as the image host not answering. `./admission` now owns
+  // the decision for BOTH generations, and takes the Peer the WebServer hands a
+  // `required` route as its third argument.
   ctx.inject(['connection', 'webServer'], (webCtx: any) => {
     webCtx.effect(
       () => webCtx.webServer.register({
         kind: 'prefix',
         path: RPC_CHANNEL,
-        handler: async (req: any, res: any) => {
-          const rejection = webCtx.connection.requestRejection(req)
-          if (rejection !== undefined) {
-            res.writeHead(rejection)
-            res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+        handler: async (req: any, res: any, peer: unknown) => {
+          const refusal = admissionStatus(webCtx.connection, req, peer as PeerLike | undefined)
+          if (refusal !== undefined) {
+            res.writeHead(refusal, { 'Cache-Control': 'no-store' })
+            res.end(refusalBody(refusal))
             return
           }
           if (req.method !== 'POST') {

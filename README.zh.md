@@ -141,7 +141,7 @@
 
 「配置」页最上面一张卡片：一个开关，决定**AI 能不能通过工具改这套外观**。
 
-- **这是授权，不是偏好** —— 关着的时候那两个工具**根本不出现在模型的工具表里**，所以它不占上下文、也不可能被误调用；不是"工具还在，但一调就报错"。
+- **这是授权，不是偏好** —— 关着的时候那两个工具**根本不出现在模型的工具表里**，所以它不占上下文、也不可能被误调用；不是"工具还在，但一调就报错"。实现上就是注册本身：开关为开时才调用 `register`，关掉时执行它返回的注销函数，所以「面板说关着」和「模型看不见」之间没有第二个地方可以漂移。
 - **默认关，推荐配置也不替你打开** —— 升级、新装、点「使用推荐配置」都不会让 AI 突然获得改你外观的能力，那只能由你在这一行开关上给出。反过来也一样：**它也不会替你关掉**——已经打开的授权，装一份外观不会撤销。
 - **AI 能做** —— 增删改规则、给规则加图（按网址下载）、逐图改布局 / 透明度 / 亮度 / 模糊 / 主题色、改全局界面透明度与切换效果、改轮换设置，以及**换上推荐配置**。
 - **「换上推荐配置」要单独确认** —— 它和面板上那个按钮做同一件事（下载七张图、清空存储、装上七条规则），所以工具要求调用方显式带 `confirm: true`，否则**在动任何东西之前**就拒绝。先下载、后清空：任何一张图取不到，你的规则一个字节都没动。
@@ -237,7 +237,7 @@ pnpm test            # 构建 lib/、类型检查、跑十九道检查
 
 改完 `src/` 必须重新执行 `pnpm run bundle` 才会生效 —— 挂载的 profile 加载的是 `lib/`。
 
-`pnpm test` 会构建、类型检查并跑十七道校验，十七道都不需要依赖、不需要转译器、也不需要浏览器。也可以单独跑：`pnpm check:holiday` / `pnpm check:rotation` / `pnpm check:transition` / `pnpm check:repaint` / `pnpm check:code-plate` / `pnpm check:image-mode` / `pnpm check:rules` / `pnpm check:preset` / `pnpm check:ui` / `pnpm check:watchdogs` / `pnpm check:scheme` / `pnpm check:store` / `pnpm check:agent` / `pnpm check:rev` / `pnpm check:meta` / `pnpm check:mark` / `pnpm check:node`：
+`pnpm test` 会构建、类型检查并跑十八道校验，十八道都不需要依赖、不需要转译器、也不需要浏览器。也可以单独跑：`pnpm check:holiday` / `pnpm check:rotation` / `pnpm check:transition` / `pnpm check:repaint` / `pnpm check:code-plate` / `pnpm check:image-mode` / `pnpm check:rules` / `pnpm check:preset` / `pnpm check:ui` / `pnpm check:watchdogs` / `pnpm check:scheme` / `pnpm check:store` / `pnpm check:agent` / `pnpm check:rev` / `pnpm check:admission` / `pnpm check:meta` / `pnpm check:mark` / `pnpm check:node`：
 
 - **`check:holiday`** —— 两个节日窗口、北京时间的跨日边界、1900–2100 年间的闰八月，以及 `pickHoliday` 的四道闸门。
 - **`check:rotation`** —— `nextIndex` / `isRotating`：不走越界、随机不重复当前这张、没有可轮换的东西时绝不报「正在轮换」。
@@ -253,6 +253,7 @@ pnpm test            # 构建 lib/、类型检查、跑十九道检查
 - **`check:store`** —— 存储清理的两个判定：`referencedSlots` 与 `orphanSlots`。钉住「正在用的图不会被当成孤儿」与「节日槽位的文件必须可清」，外加浏览器半边传的是**规则槽位**而不是整份配置。
 - **`check:agent`** —— AI 授权与配置版本号：默认关闭、只有显式 `true` 才授予（`'yes'` / `1` / `null` 都不行）、推荐配置不替你打开、导出不带授权、版本号只增不减、以及旧配置读成 0。
 - **`check:rev`** —— 面板的版本号链：写入必须带 `expectedRev`、成功后必须记下宿主的回答、`setRev` 改写活对象、导入不得把版本号清零且要在清空之前读，推荐配置必须走一次 `adoptRecommended` 而不是自己 `resetStore` 再写，且配置写入必须串成一条链、图片字节要等配置落盘之后再删（导入主题也一样）、AI 加的图片用时钟派生的槽位名、两条路径不能同时采用推荐配置。少了任何一环，下一次保存就会判自己陈旧，改动在画面上自己撤销（"点一次 + 卡片闪一下后消失"）。
+- **`check:admission`** —— RPC 通道的准入：0.2.3 起准入发生在处理函数**之前**，路由什么都不声明就默认 `required`、Peer 作为第三个参数传进来，`connection.requestRejection` 则被删掉了；而 0.2.3 之前准入要自己问。两边都认、都不认时**拒绝而不是放行**、准入函数抛异常也算拒绝（抛出去会被 WebServer 接成空的 `400`，面板只会说"图床没回应"——0.12.6 就是这么坏的）。同一个 `/dsh-background-by-model` 通道，非 owner 的 Peer（共享会话观众）被 403 挡下，而拒绝**自己写状态码和正文**，不靠抛异常。
 - **`check:meta`** —— 插件在插件管理器和设置页里如何描述**它自己**：`locale/<语言>.json` 每种语言各带标题与描述、两份文件都在 `exports` 里（读取方走 Node 的 ESM 解析器，磁盘上有但 `exports` 没写等于解析不到，而且会被**静默当成不存在**）、都在 `files` 里（否则发布的包里根本没有，症状和上一句一模一样），以及一个相对路径、留在包内、SVG/PNG/JPEG/WebP、256 KiB 以内、带 36×36 viewBox 且不引用外部资源的图标。dsh 就装在旁边时，最后会直接问 `readPluginMeta` 本人——因为它给出的兜底答案正是包名，而那恰是卡片上原来显示的东西。
 - **`check:mark`** —— 插件自己的标记如何抵达设置导航：用 `settings.section.icon` 插槽注册，而不是在宿主 DOM 上打补丁；它的 id 与分组注册共用同一个常量（`only: row.id` 会静默丢掉任何别的 id）；`MutationObserver` 和替换 `<svg>` 那些做法不得回归；字形画在 16 单位网格上、整体 `currentColor`（所以一份画法既适配侧栏的文字色，也适配品牌方块的前景色）；以及发布图标的缩放不得超过视框开始裁切它的那个系数。它替换掉的那个 DOM 补丁从来没匹配上过，所以齿轮一直在，而且什么都不报错。
 - **`check:node`** —— 把构建好的 node 半边通过真实的 RPC 处理器跑一遍（`DSH_HOME` 指向临时目录、`fetch` 换成桩）：节日配置块、节日画按内容哈希的缓存与清理、三个边缘的回落、逐图颜色与逐图效果的抬升、全局切换效果、配置的原子写与备份/恢复、图片存储的用量报告与清理，以及推荐配置的七张图（含旧清单方法的消失、槽位白名单、超时与重试预算）。
@@ -311,16 +312,12 @@ pnpm test            # 构建 lib/、类型检查、跑十九道检查
 
 > 这里只列最近两个版本；更早的版本见 [CHANGELOG.zh.md](./CHANGELOG.zh.md)。
 
-### v0.12.6
+### v0.12.8
 
-- **壁纸穿过宿主那两条 paint band** —— 输入框的输入遮罩与插件页顶栏都会把画面在一条直线上切平；现在两条 band 各自带一份被裁剪的壁纸副本、垫在不透明基色之上，所以任何一条 band 都不会让实时文字透出来。
-- **副本是 band 的子元素，永远不是 fixed 层** —— 输入框座位的 `will-change: transform` 会把它当成包含块。`check:seam` 钉住两种 wash、层叠上下文闸门和不透明背景变量。
-
-### v0.12.5
-
-- **新增「只看壁纸」** —— 对话页头部一个眼睛，点一下隐藏全部界面、只留壁纸；点鼠标或按任意键恢复，隐藏期间不留任何控件。
-- **用 `visibility`，所以什么都不丢** —— 整个应用的子树保持挂载、保持布局，滚动位置、输入草稿、组件状态都在。壁纸画在这棵子树旁边，不在里面。
-- **隐藏的是每个后代，不只是挂载点** —— 宿主有八处样式表主动重申 `visible`，而在根上加 `!important` 挡不住：继承来的值永远输给后代自己写的声明。`check:peek` 钉住这条，以及两条退出路径。
+- **修掉「关了『允许 AI 修改背景』，工具却还在」** —— 和下面那条 RPC 准入同一个升级的第二个洞，而且更严重：这是授权没被执行。`when` 选项被 0.2.3 删掉了，`register` 静静忽略第二个参数，于是面板说关着、实际开着。
+- **修掉「点『采用推荐配置』必报`这张壁纸没拿到（图床上这个地址没有回应）`」** —— 坏的不是图床，是整条 RPC 通道：DSH 0.2.3 把准入挪到处理函数之前并删掉了 `connection.requestRejection`，路由还在调它，于是每个请求都在处理函数里抛异常，WebServer 接成空的 `400`，浏览器半边只能把每个失败都说成那一句。七张图在三个边缘上都 200。
+- **准入只有一个实现，且拒绝自己写状态码和正文** —— `src/admission.ts` 同时认两代宿主；两代都不认、或准入函数抛异常，一律拒绝 ——「没有回答」不等于「可以进」。`check:admission` 钉住全部形状。
+- **开关现在就是注册本身** —— 开着才 `register`，关掉就执行它返回的注销函数；`writeConfig` 每次保存后重算一次，那是磁盘的唯一入口。失败一律让工具不存在。
 
 ## Star History
 
