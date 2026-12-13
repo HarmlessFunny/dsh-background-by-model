@@ -1,6 +1,14 @@
 # Changelog
 
-> The full release history lives here; the **Recent optimizations** section of [README.md](./README.md#recent-optimizations) lists only the two most recent releases (v0.12.7-alpha.1 / v0.12.6).
+> The full release history lives here; the **Recent optimizations** section of [README.md](./README.md#recent-optimizations) lists only the two most recent releases (v0.12.8 / v0.12.7-alpha.1).
+
+## v0.12.8
+
+- **Fix: a white gradient across the bottom of the interface, whenever the messages did not reach the composer** — the wallpaper visibly stopped at a straight line and a flat wash filled everything below it. The composer seat's paint band was falling back to its opaque fill because its wallpaper copy was never created.
+- **The copy follows a PHASE transition, not a node insertion** — a band's selector is `[data-phase="active"] [data-composer-seat]`, so a session going live brings the band into existence by flipping `data-phase` on an ancestor. The seat itself was already there in the hero layout, so no node was ever added, and `watchParts` observed `childList` alone. The transition produced no copy, the band painted its opaque gradient, and the picture stopped there.
+- **Why it looked like "only when the message is shorter than the composer"** — a transcript long enough to overflow scrolls, and a scroll event forces a seam pass anyway, so a long conversation corrected itself while a short one never did. The cure was hiding the cause: the copy was missing on every phase transition, and only an unrelated trigger ever supplied it.
+- **The observer now watches the four attributes a band selector can read** — `data-phase`, `data-content-phase`, `data-plugin-bar` and `data-natural`, through `attributeFilter` so a streaming reply, a theme flash or the plugin's own writes never wake the guard. It is deliberately not an unfiltered `attributes: true`, which would report every class and style the host writes on every frame.
+- **`check:seam` pins both halves** — an attribute record must count as a band change, and the observer must actually be filtering on those four names. Verified red by reverting either half; with only the `mutationTouchesSeams` half reverted, six assertions fail instead of the bug shipping silently.
 
 ## v0.12.7-alpha.1
 

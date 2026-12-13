@@ -184,6 +184,37 @@ check('text nodes are skipped without touching the DOM',
 check('no layout read is reached from the guard itself',
   /getBoundingClientRect|getComputedStyle/.test(TOUCHES), false)
 
+// ── 6b. The phase transition — the "white gradient at the bottom" bug ───────
+// A band's selector is a PHASE selector, so a session going live brings the band
+// into existence by flipping `data-phase` on an ancestor without inserting a
+// node. While the observer watched `childList` alone, that transition produced no
+// copy: the band fell back to its opaque gradient and the wallpaper stopped at a
+// straight line. It only ever looked like "a short conversation" because a long
+// one scrolls, and a scroll forces a pass regardless — so the cure was hiding the
+// cause. Both halves have to hold, or the bug returns silently.
+check('the guard treats an attribute record as a band change',
+  /record\.type === 'attributes'/.test(TOUCHES), true)
+
+const OBSERVE = slice('observe', 'partsObserver.observe(document.body, {', '\n  })')
+check('the parts observer actually watches attributes',
+  /attributes: true/.test(OBSERVE), true)
+// An unfiltered `attributes: true` on the whole body would report every class,
+// style and theme flag the host writes, on every frame — the firehose the
+// childList-only guard was written to avoid.
+const FILTER = (/attributeFilter:\s*\[([^\]]*)\]/.exec(OBSERVE)?.[1] ?? '')
+  .match(/'[^']+'/g)?.map(s => s.slice(1, -1)) ?? []
+for (const attr of ['data-phase', 'data-content-phase', 'data-plugin-bar', 'data-natural']) {
+  check(`the filter covers ${attr}, which a band selector reads`,
+    FILTER.includes(attr), true)
+}
+check('the filter is a filter, not an empty list',
+  FILTER.length >= 2, true)
+// The copy's own marker and the inline styles the plugin writes must NOT report:
+// `paintSeam` sets the marker on the band, and observing it would make every
+// paint schedule the next one.
+check('the copy marker is not observed, so a paint cannot schedule itself',
+  FILTER.includes('data-dab-seam-host'), false)
+
 // ── 7. The framing, copied from the layer rather than re-derived ────────────
 console.log('--- the copy is placed from the SAME reads the main layer uses ---')
 const PAINT = slice('paintSeam', 'function paintSeam(', '\n}\n')

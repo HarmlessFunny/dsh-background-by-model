@@ -1187,7 +1187,18 @@ export function watchParts(): void {
     applyInterfaceParts()
     applyPartOpacities(rOps())
   })
-  partsObserver.observe(document.body, { childList: true, subtree: true })
+  // `attributes` is here for the bands, not for the interface parts: both band
+  // selectors are gated on an ATTRIBUTE the host flips without touching the DOM
+  // (the conversation phase, the page bar's `data-natural`). `attributeFilter`
+  // keeps that from becoming a firehose — only the four attributes a band
+  // selector can read are reported, so a streaming reply, a theme flash or this
+  // plugin's own writes (the copy marker, the inline styles) never wake the guard.
+  partsObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-phase', 'data-content-phase', 'data-plugin-bar', 'data-natural'],
+  })
 }
 
 export function stopWatchingParts(): void {
@@ -1884,6 +1895,17 @@ const seamEntries = new Map<HTMLElement, SeamEntry>()
  */
 function mutationTouchesSeams(records: MutationRecord[]): boolean {
   for (const record of records) {
+    // An ATTRIBUTE record is a band change too, and it is the transition a
+    // conversation reaches most often: a band's selector is a PHASE selector
+    // (`[data-phase="active"] [data-composer-seat]`), and a session going live
+    // sets that phase on an ancestor without inserting a node — the seat was
+    // already there in the hero layout. Watching `childList` alone left that
+    // transition with no copy, so the band fell back to its opaque gradient and
+    // the wallpaper visibly stopped at a straight line. A transcript long enough
+    // to overflow scrolls, and a scroll forces a pass anyway, which is why this
+    // read as "only when the messages do not reach the composer" — a short one
+    // never scrolls, so nothing ever corrected it.
+    if (record.type === 'attributes') return true
     for (const node of [...record.addedNodes, ...record.removedNodes]) {
       if (!(node instanceof Element)) continue
       if (node.matches(`[${SEAM_HOST_ATTR}], [data-dab-seam]`)

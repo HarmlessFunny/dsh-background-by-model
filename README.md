@@ -312,6 +312,13 @@ The effect is **Instant**, or the duration is `0` — an effect and a duration a
 
 > Only the two most recent releases are listed here; older ones live in [CHANGELOG.md](./CHANGELOG.md).
 
+### v0.12.8
+
+- **Fix: a white gradient across the bottom, whenever the messages did not reach the composer** — the wallpaper stopped at a straight line and a flat wash filled everything below. The composer seat's band had fallen back to its opaque fill because its wallpaper copy was never created.
+- **A band appears through a phase attribute, not a node insertion** — the selector is `[data-phase="active"] [data-composer-seat]`, and a session going live only flips that attribute on an ancestor; the seat was already mounted in the hero layout. `watchParts` watched `childList` alone, so that transition built no copy.
+- **Why it read as "only when the message is short"** — a long transcript scrolls, and a scroll forces a pass anyway, so it repaired itself; a short one never scrolls and never did. The copy was missing on every phase transition.
+- **The observer now filters on the four attributes a band selector reads** — `data-phase`, `data-content-phase`, `data-plugin-bar`, `data-natural`, so a streaming reply or the plugin's own writes never wake the guard. `check:seam` pins both halves and was verified red by reverting either one.
+
 ### v0.12.7-alpha.1
 
 - **Fix: "use the recommended profile" always failed with "could not fetch this wallpaper"** — the image host was fine; the RPC channel was not. DSH 0.2.3 moved admission before the handler and removed `connection.requestRejection`, the route still called it, so every request threw inside the handler and the WebServer answered an empty `400` — which the panel can only render as that one sentence. All seven pictures answer `200` on all three edges.
