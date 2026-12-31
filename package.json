@@ -131,6 +131,34 @@
     }
   },
   "dsh": {
+    "dataDirsVersion": 2,
+    "dataDirs": [
+      {
+        "id": "bg-by-model-data",
+        "root": "dshHome",
+        "path": ".dsh-background-by-model-data",
+        "role": "config",
+        "exclude": [
+          "*.tmp",
+          "theme-config.json.bak"
+        ],
+        "label": {
+          "zh": "按模型切换背景配置与壁纸",
+          "en": "Background-by-model data"
+        },
+        "children": [
+          {
+            "id": "bg-by-model-holiday-cache",
+            "path": "holiday-cache",
+            "role": "cache",
+            "label": {
+              "zh": "节日素材缓存",
+              "en": "Holiday asset cache"
+            }
+          }
+        ]
+      }
+    ],
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
